@@ -1,0 +1,44 @@
+name: Refresh food search
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"   # Mondays 03:00 UTC
+  workflow_dispatch:       # run by hand from the Actions tab (or: gh workflow run refresh.yml)
+
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download sources
+        run: |
+          mkdir -p data/off data/usda data/common
+          curl -sfL --retry 3 -o data/off/products.csv.gz \
+            https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz
+          for f in FoodData_Central_foundation_food_json_2026-10-29.zip \
+                   FoodData_Central_sr_legacy_food_json_2018-04.zip \
+                   FoodData_Central_survey_food_json_2024-10-31.zip; do
+            curl -sfL --retry 3 -o "data/usda/$f" "https://fdc.nal.usda.gov/fdc-datasets/$f"
+          done
+          curl -sfL --retry 3 -o data/common/BasicFoods.json \
+            https://pwaqssgxicbwjjahzscx.supabase.co/storage/v1/object/public/foods/BasicFoods.json
+          ls -la data/*
+
+      - name: Build
+        run: python3 -I build.py data
+
+      - name: Upload
+        env:
+          TYPESENSE_HOST: ${{ secrets.TYPESENSE_HOST }}
+          TYPESENSE_ADMIN_KEY: ${{ secrets.TYPESENSE_ADMIN_KEY }}
+        run: python3 -I upload.py data
