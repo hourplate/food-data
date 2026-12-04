@@ -7,6 +7,8 @@ half-filled index.
 
   TYPESENSE_HOST=... TYPESENSE_ADMIN_KEY=... python3 -I upload.py <data-dir>
   ... python3 -I upload.py --make-search-key   # prints a new search-only key for the app
+  ... python3 -I upload.py --common <data-dir> # replaces only the common foods (common.jsonl) in
+                                               # the live index, for food fixes between weekly runs
 """
 import json, os, sys, time, urllib.error, urllib.request
 
@@ -93,8 +95,36 @@ def upload(data_dir):
             print("deleted", c["name"])
 
 
+def upload_common(data_dir):
+    """Common foods change whenever the app publishes a food fix; products only weekly. Upserts
+    every common food into the live collection, then removes common foods no longer in the list."""
+    docs = [l for l in open(os.path.join(data_dir, "common.jsonl")) if l.strip()]
+    if len(docs) < 500:
+        sys.exit(f"only {len(docs)} common foods: refusing to touch the index")
+    live = req("GET", f"/aliases/{ALIAS}")["collection_name"]
+    out = req("POST", f"/collections/{live}/documents/import?action=upsert", raw="".join(docs).encode())
+    failed = [line for line in out.splitlines() if not json.loads(line).get("success")]
+    for line in failed[:3]:
+        print("failed:", line[:300])
+    if failed:
+        sys.exit(f"{len(failed)} common foods failed: nothing removed")
+    keep = {json.loads(l)["id"] for l in docs}
+    stale, page = [], 1
+    while True:
+        hits = req("GET", f"/collections/{live}/documents/search?q=*&filter_by=tier:0&include_fields=id&per_page=250&page={page}")["hits"]
+        stale += [h["document"]["id"] for h in hits if h["document"]["id"] not in keep]
+        if len(hits) < 250:
+            break
+        page += 1
+    for fid in stale:
+        req("DELETE", f"/collections/{live}/documents/{urllib.request.quote(fid, safe='')}", ok404=True)
+    print(f"{live}: {len(docs)} common foods updated, {len(stale)} removed")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--make-search-key"]:
         make_search_key()
+    elif sys.argv[1:2] == ["--common"]:
+        upload_common(sys.argv[2])
     else:
         upload(sys.argv[1])

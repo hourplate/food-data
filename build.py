@@ -7,10 +7,11 @@ Three sources, best first:
   tier 2  USDA plain foods (Foundation, SR Legacy)   tier 3  USDA dishes (FNDDS)
 
   python3 -I build.py <data-dir>      # reads <data-dir>/{off,usda,common}, writes <data-dir>/docs.jsonl
+  python3 -I build.py <data-dir> --common   # common foods only, writes <data-dir>/common.jsonl
 
 No dependencies beyond Python 3.9.
 """
-import csv, gzip, json, os, re, sys, time, unicodedata, zipfile, collections
+import csv, gzip, html, json, os, re, sys, time, unicodedata, zipfile, collections
 
 csv.field_size_limit(10**9)
 DATA = sys.argv[1]
@@ -63,8 +64,9 @@ def plausible(kcal, p, c, f, alcohol=0.0):
 
 
 def tidy_name(name):
-    """'MILK CHOCOLATE' -> 'Milk chocolate', 'sveze mleko' -> 'Sveze mleko' (like the app)."""
-    name = " ".join(name.split())
+    """'MILK CHOCOLATE' -> 'Milk chocolate', 'sveze mleko' -> 'Sveze mleko' (like the app).
+    Also decodes web escapes some products carry: '&quot;Dukat&quot;' -> '"Dukat"'."""
+    name = " ".join(html.unescape(name).split())
     if len(name) > 3 and name == name.upper() and any(ch.isalpha() for ch in name):
         name = name.lower()
     return name[:1].upper() + name[1:]
@@ -214,10 +216,11 @@ def off(stats):
 
 if __name__ == "__main__":
     stats = collections.Counter()
-    out = os.path.join(DATA, "docs.jsonl")
+    only_common = sys.argv[2:] == ["--common"]
+    out = os.path.join(DATA, "common.jsonl" if only_common else "docs.jsonl")
     n = 0
     with open(out, "w") as fh:
-        for source in (common(), usda(stats), off(stats)):
+        for source in ((common(),) if only_common else (common(), usda(stats), off(stats))):
             for doc in source:
                 fh.write(json.dumps(doc, ensure_ascii=False) + "\n")
                 n += 1
